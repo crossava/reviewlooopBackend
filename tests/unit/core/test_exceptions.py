@@ -1,7 +1,14 @@
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from app.core.exceptions import Conflict, NotFound, register_exception_handlers
+from app.api.errors import register_exception_handlers
+from app.core.exceptions import Conflict, NotFound
+
+
+def test_domain_exceptions_do_not_depend_on_fastapi() -> None:
+    import app.core.exceptions as exceptions
+
+    assert not any(name in vars(exceptions) for name in ("FastAPI", "Request", "JSONResponse"))
 
 
 def _app_raising(exc: Exception) -> FastAPI:

@@ -1,9 +1,5 @@
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-
-
 class AppError(Exception):
-    """Доменная ошибка. Сервисы бросают её наследников, HTTP-код назначается здесь."""
+    """Доменная ошибка. Сервисы бросают наследников; как показать — решает транспорт (HTTP, бот)."""
 
     status_code: int = 400
 
@@ -30,12 +26,3 @@ class Conflict(AppError):
 
 class QueueEmpty(NotFound):
     pass
-
-
-async def _handle_app_error(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, AppError)
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-
-
-def register_exception_handlers(app: FastAPI) -> None:
-    app.add_exception_handler(AppError, _handle_app_error)
