@@ -11,8 +11,9 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
-from app.api.deps import get_session
+from app.api.deps import get_file_storage, get_session
 from app.core.config import get_settings
+from app.integrations.file_storage import LocalFileStorage
 from app.main import create_app
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
@@ -86,13 +87,43 @@ async def db_session(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
             await transaction.rollback()
 
 
+TEST_MAX_UPLOAD_BYTES = 4096
+
+
 @pytest.fixture
-async def client(db_session: AsyncSession) -> AsyncIterator[AsyncClient]:
+def upload_dir(tmp_path: Path) -> Path:
+    return tmp_path / "uploads"
+
+
+@pytest.fixture
+async def client(db_session: AsyncSession, upload_dir: Path) -> AsyncIterator[AsyncClient]:
     app = create_app()
 
     async def _override_get_session() -> AsyncIterator[AsyncSession]:
         yield db_session
 
     app.dependency_overrides[get_session] = _override_get_session
+    app.dependency_overrides[get_file_storage] = lambda: LocalFileStorage(
+        upload_dir, max_bytes=TEST_MAX_UPLOAD_BYTES
+    )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
+
+
+async def login_organizer(client: AsyncClient, name: str) -> dict[str, str]:
+    response = await client.post(
+        "/api/auth/organizer",
+        json={"secret": get_settings().organizer_secret, "name": name},
+    )
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+@pytest.fixture
+async def organizer_headers(client: AsyncClient) -> dict[str, str]:
+    return await login_organizer(client, "Организатор")
+
+
+@pytest.fixture
+async def other_organizer_headers(client: AsyncClient) -> dict[str, str]:
+    return await login_organizer(client, "Другой организатор")

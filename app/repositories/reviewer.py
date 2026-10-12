@@ -1,0 +1,63 @@
+import uuid
+from collections.abc import Sequence
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.domain.enums import Role
+from app.models import CampaignMember, Reviewer
+
+
+async def get_reviewer(session: AsyncSession, reviewer_id: uuid.UUID) -> Reviewer | None:
+    return await session.get(Reviewer, reviewer_id)
+
+
+async def find_organizer_by_name(session: AsyncSession, display_name: str) -> Reviewer | None:
+    query = (
+        select(Reviewer)
+        .where(Reviewer.role == Role.ORGANIZER, Reviewer.display_name == display_name)
+        .order_by(Reviewer.created_at)
+        .limit(1)
+    )
+    return (await session.execute(query)).scalar_one_or_none()
+
+
+async def add_reviewer(session: AsyncSession, *, display_name: str, role: Role) -> Reviewer:
+    reviewer = Reviewer(display_name=display_name, role=role)
+    session.add(reviewer)
+    await session.flush()
+    return reviewer
+
+
+async def get_member(session: AsyncSession, member_id: uuid.UUID) -> CampaignMember | None:
+    return await session.get(CampaignMember, member_id)
+
+
+async def list_members(session: AsyncSession, campaign_id: uuid.UUID) -> Sequence[CampaignMember]:
+    query = (
+        select(CampaignMember)
+        .where(CampaignMember.campaign_id == campaign_id)
+        .order_by(CampaignMember.created_at, CampaignMember.id)
+    )
+    return (await session.execute(query)).scalars().all()
+
+
+async def add_member(
+    session: AsyncSession,
+    *,
+    campaign_id: uuid.UUID,
+    role: Role,
+    display_name: str,
+    invite_token: str,
+) -> CampaignMember:
+    member = CampaignMember(
+        campaign_id=campaign_id, role=role, display_name=display_name, invite_token=invite_token
+    )
+    session.add(member)
+    await session.flush()
+    return member
+
+
+async def delete_member(session: AsyncSession, member: CampaignMember) -> None:
+    await session.delete(member)
+    await session.flush()
