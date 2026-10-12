@@ -84,14 +84,41 @@ async def claim_next_own(
 ) -> Assignment | None:
     """p2p: следующая из заранее назначенных участнику выдач (не сделанная, не «живая»)."""
     query = (
-        select(Assignment)
-        .where(Assignment.member_id == member_id, ~_is_live(cutoff))
+        _open_own_assignments(select(Assignment), member_id, cutoff)
         # Отпущенные выдачи обновлялись позже остальных — уходят в конец.
         .order_by(Assignment.updated_at, Assignment.created_at, Assignment.id)
         .limit(1)
-        .with_for_update(skip_locked=True)
+        .with_for_update(of=Assignment, skip_locked=True)
     )
     return (await session.execute(query)).scalar_one_or_none()
+
+
+def _open_own_assignments(query: Select, member_id: uuid.UUID, cutoff: datetime) -> Select:
+    """Назначенные участнику выдачи, которые ещё предстоит сделать.
+
+    Собственная работа исключается и здесь — независимо от того, как выдачи были созданы.
+    """
+    return query.join(Work, Work.id == Assignment.work_id).where(
+        Assignment.member_id == member_id,
+        ~_is_live(cutoff),
+        or_(Work.author_member_id.is_(None), Work.author_member_id != member_id),
+    )
+
+
+async def add_assignments(
+    session: AsyncSession,
+    *,
+    campaign_id: uuid.UUID,
+    pairs: Iterable[tuple[uuid.UUID, uuid.UUID]],
+) -> int:
+    """Создать выдачи `pending` для пар (работа, участник). Возвращает их число."""
+    assignments = [
+        Assignment(campaign_id=campaign_id, work_id=work_id, member_id=member_id)
+        for work_id, member_id in pairs
+    ]
+    session.add_all(assignments)
+    await session.flush()
+    return len(assignments)
 
 
 async def count_available_works(
@@ -104,11 +131,7 @@ async def count_available_works(
 async def count_available_own(
     session: AsyncSession, *, member_id: uuid.UUID, cutoff: datetime
 ) -> int:
-    query = (
-        select(func.count())
-        .select_from(Assignment)
-        .where(Assignment.member_id == member_id, ~_is_live(cutoff))
-    )
+    query = _open_own_assignments(select(func.count()).select_from(Assignment), member_id, cutoff)
     return (await session.execute(query)).scalar_one()
 
 
