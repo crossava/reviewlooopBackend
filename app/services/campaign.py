@@ -5,8 +5,9 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import Conflict, NotFound, Unprocessable
-from app.domain.enums import CampaignStatus
+from app.domain.enums import CampaignMode, CampaignStatus
 from app.dto.campaign import CampaignData, CampaignPatch, CriterionData
+from app.integrations.file_storage import LocalFileStorage
 from app.models import Campaign, Reviewer
 from app.repositories import campaign as campaign_repo
 from app.repositories import work as work_repo
@@ -56,12 +57,17 @@ async def update_campaign(
     return campaign
 
 
-async def delete_campaign(session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID) -> None:
+async def delete_campaign(
+    session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID, storage: LocalFileStorage
+) -> None:
     campaign = await get_owned_campaign(session, owner, campaign_id)
     if campaign.status is not CampaignStatus.DRAFT:
         raise Conflict("Удалить можно только черновик кампании")
+    file_paths = await work_repo.list_file_paths(session, campaign.id)
     await campaign_repo.delete_campaign(session, campaign)
     await session.commit()
+    for path in file_paths:
+        storage.delete(path)
 
 
 async def replace_criteria(
@@ -86,8 +92,17 @@ async def start_campaign(
         raise Conflict("Кампания уже запущена")
     if not campaign.criteria:
         raise Conflict("Перед запуском задайте хотя бы один критерий оценки")
-    if await work_repo.count_works(session, campaign.id) == 0:
+    works_count = await work_repo.count_works(session, campaign.id)
+    if works_count == 0:
         raise Conflict("Перед запуском добавьте хотя бы одну работу")
+    if campaign.mode is CampaignMode.P2P:
+        if await work_repo.count_works_without_author(session, campaign.id):
+            raise Conflict("В режиме peer-to-peer у каждой работы должен быть автор-участник")
+        if works_count < campaign.n_reviews_per_work + 1:
+            raise Conflict(
+                f"Чтобы каждый проверил {campaign.n_reviews_per_work} чужих работ, "
+                f"нужно минимум {campaign.n_reviews_per_work + 1} работ"
+            )
 
     campaign.status = CampaignStatus.ACTIVE
     campaign.started_at = datetime.now(UTC)

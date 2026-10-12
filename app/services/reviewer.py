@@ -1,14 +1,17 @@
 import hmac
 import uuid
+from collections.abc import Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.exceptions import Unauthorized
-from app.core.security import create_access_token
-from app.domain.enums import Role
-from app.models import Reviewer
+from app.core.exceptions import Conflict, NotFound, Unauthorized
+from app.core.security import create_access_token, generate_invite_token
+from app.domain.enums import CampaignMode, CampaignStatus, Role
+from app.models import CampaignMember, Reviewer
 from app.repositories import reviewer as reviewer_repo
+from app.repositories import work as work_repo
+from app.services import campaign as campaign_service
 
 
 async def login_organizer(session: AsyncSession, *, secret: str, name: str) -> tuple[Reviewer, str]:
@@ -31,3 +34,45 @@ async def get_reviewer(session: AsyncSession, reviewer_id: uuid.UUID) -> Reviewe
     if reviewer is None:
         raise Unauthorized("Пользователь не найден")
     return reviewer
+
+
+def member_role_for(mode: CampaignMode) -> Role:
+    return Role.STUDENT if mode is CampaignMode.P2P else Role.EXPERT
+
+
+async def add_member(
+    session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID, *, display_name: str
+) -> CampaignMember:
+    """Добавить участника кампании и выпустить ему персональный инвайт."""
+    campaign = await campaign_service.get_owned_campaign(session, owner, campaign_id)
+    if campaign.status is CampaignStatus.FINISHED:
+        raise Conflict("Кампания завершена")
+    member = await reviewer_repo.add_member(
+        session,
+        campaign_id=campaign.id,
+        role=member_role_for(campaign.mode),
+        display_name=display_name,
+        invite_token=generate_invite_token(),
+    )
+    await session.commit()
+    return member
+
+
+async def list_members(
+    session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID
+) -> Sequence[CampaignMember]:
+    campaign = await campaign_service.get_owned_campaign(session, owner, campaign_id)
+    return await reviewer_repo.list_members(session, campaign.id)
+
+
+async def remove_member(session: AsyncSession, owner: Reviewer, member_id: uuid.UUID) -> None:
+    member = await reviewer_repo.get_member(session, member_id)
+    if member is None:
+        raise NotFound("Участник не найден")
+    await campaign_service.get_owned_campaign(session, owner, member.campaign_id)
+    if member.reviewer_id is not None:
+        raise Conflict("Участник уже принял приглашение — удалить его нельзя")
+    if await work_repo.is_author(session, member.id):
+        raise Conflict("Участник — автор работы; сначала удалите работу")
+    await reviewer_repo.delete_member(session, member)
+    await session.commit()

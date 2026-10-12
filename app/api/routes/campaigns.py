@@ -3,7 +3,7 @@ from typing import cast
 
 from fastapi import APIRouter, status
 
-from app.api.deps import Organizer, SessionDep
+from app.api.deps import FileStorageDep, Organizer, SessionDep
 from app.api.schemas.campaign import CampaignCreate, CampaignRead, CampaignUpdate, CriteriaReplace
 from app.dto.campaign import CampaignData, CampaignPatch, CriterionData
 from app.services import campaign as campaign_service
@@ -53,9 +53,9 @@ async def update_campaign(
 
 @router.delete("/{campaign_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_campaign(
-    campaign_id: uuid.UUID, session: SessionDep, organizer: Organizer
+    campaign_id: uuid.UUID, session: SessionDep, organizer: Organizer, storage: FileStorageDep
 ) -> None:
-    await campaign_service.delete_campaign(session, organizer, campaign_id)
+    await campaign_service.delete_campaign(session, organizer, campaign_id, storage)
 
 
 @router.put("/{campaign_id}/criteria")
