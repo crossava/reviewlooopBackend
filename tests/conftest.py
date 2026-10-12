@@ -96,3 +96,22 @@ async def client(db_session: AsyncSession) -> AsyncIterator[AsyncClient]:
     app.dependency_overrides[get_session] = _override_get_session
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
+
+
+async def login_organizer(client: AsyncClient, name: str) -> dict[str, str]:
+    response = await client.post(
+        "/api/auth/organizer",
+        json={"secret": get_settings().organizer_secret, "name": name},
+    )
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+@pytest.fixture
+async def organizer_headers(client: AsyncClient) -> dict[str, str]:
+    return await login_organizer(client, "Организатор")
+
+
+@pytest.fixture
+async def other_organizer_headers(client: AsyncClient) -> dict[str, str]:
+    return await login_organizer(client, "Другой организатор")
