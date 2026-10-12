@@ -17,6 +17,11 @@ async def get_campaign(
     return await session.get(Campaign, campaign_id, with_for_update=True, populate_existing=True)
 
 
+async def is_owner(session: AsyncSession, *, campaign_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
+    query = select(Campaign.id).where(Campaign.id == campaign_id, Campaign.owner_id == owner_id)
+    return (await session.execute(query)).first() is not None
+
+
 async def list_campaigns_by_owner(session: AsyncSession, owner_id: uuid.UUID) -> Sequence[Campaign]:
     query = (
         select(Campaign)

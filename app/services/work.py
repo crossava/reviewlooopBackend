@@ -10,6 +10,8 @@ from app.domain.enums import CampaignMode, CampaignStatus, Role, WorkKind
 from app.dto.work import FileWorkData, UrlWorkData
 from app.integrations.file_storage import LocalFileStorage
 from app.models import Campaign, Reviewer, Work
+from app.repositories import assignment as assignment_repo
+from app.repositories import campaign as campaign_repo
 from app.repositories import reviewer as reviewer_repo
 from app.repositories import work as work_repo
 from app.services import campaign as campaign_service
@@ -137,8 +139,20 @@ async def delete_work(
 async def get_work_file(
     session: AsyncSession, reviewer: Reviewer, work_id: uuid.UUID, storage: LocalFileStorage
 ) -> tuple[Path, str]:
-    """Путь к файлу работы и имя для скачивания. Доступ — владельцу кампании."""
-    work, _ = await _get_owned_work(session, reviewer, work_id)
+    """Путь к файлу работы и имя для скачивания.
+
+    Доступ — организатору-владельцу и проверяющему, который взял или уже проверил эту работу.
+    """
+    work = await work_repo.get_work(session, work_id)
+    if work is None:
+        raise NotFound("Работа не найдена")
+    is_owner = await campaign_repo.is_owner(
+        session, campaign_id=work.campaign_id, owner_id=reviewer.id
+    )
+    if not is_owner and not await assignment_repo.reviewer_has_assignment(
+        session, work_id=work.id, reviewer_id=reviewer.id
+    ):
+        raise NotFound("Работа не найдена")
     if not work.file_path:
         raise NotFound("У работы нет файла")
     return storage.resolve(work.file_path), work.file_name or "work"
