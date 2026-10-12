@@ -1,5 +1,6 @@
 """Готовые сценарии: запущенная кампания с работами и вошедшими проверяющими."""
 
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -111,6 +112,39 @@ async def next_work(client: AsyncClient, running: Running, reviewer: int):
     return await client.post(
         f"/api/campaigns/{running.id}/queue/next", headers=running.reviewers[reviewer]
     )
+
+
+async def review_next(
+    client: AsyncClient,
+    running: Running,
+    reviewer: int,
+    values: list[int],
+    *,
+    text: str | None = "Комментарий",
+    transcript: str | None = None,
+    audio: tuple[str, bytes, str] | None = None,
+) -> dict:
+    """Взять следующую работу и отправить фидбек; `values` — оценки в порядке критериев."""
+    claimed = await next_work(client, running, reviewer)
+    assert claimed.status_code == 200, claimed.text
+    assignment = claimed.json()
+    scores = [
+        {"criterion_id": criterion["id"], "value": value}
+        for criterion, value in zip(running.criteria, values, strict=True)
+    ]
+    data = {"scores": json.dumps(scores)}
+    if text is not None:
+        data["text"] = text
+    if transcript is not None:
+        data["transcript"] = transcript
+    sent = await client.post(
+        f"/api/assignments/{assignment['id']}/feedback",
+        data=data,
+        files={"audio": audio} if audio else None,
+        headers=running.reviewers[reviewer],
+    )
+    assert sent.status_code == 201, sent.text
+    return {"assignment": assignment, "feedback": sent.json()}
 
 
 async def expire_lock(session: AsyncSession, assignment_id: str, minutes_ago: int = 31) -> None:

@@ -7,6 +7,7 @@ from app.api.routes import (
     health,
     invites,
     queue,
+    results,
     reviewers,
     works,
 )
@@ -19,4 +20,5 @@ api_router.include_router(reviewers.router)
 api_router.include_router(invites.router)
 api_router.include_router(queue.router)
 api_router.include_router(feedback.router)
+api_router.include_router(results.router)
 api_router.include_router(works.router)
