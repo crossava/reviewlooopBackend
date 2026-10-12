@@ -8,13 +8,19 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import make_url
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy import make_url, text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from app.api.deps import get_file_storage, get_session
 from app.core.config import get_settings
 from app.integrations.file_storage import LocalFileStorage
 from app.main import create_app
+from app.models import Base
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 TEST_DATABASE_URL = get_settings().test_database_url
@@ -85,6 +91,18 @@ async def db_session(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
         finally:
             await session.close()
             await transaction.rollback()
+
+
+@pytest.fixture
+async def session_factory(engine: AsyncEngine) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Настоящие независимые соединения — для тестов блокировок и гонок.
+
+    Данные коммитятся по-настоящему, поэтому после теста все таблицы очищаются.
+    """
+    yield async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    tables = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
+    async with engine.begin() as connection:
+        await connection.execute(text(f"truncate {tables} cascade"))
 
 
 TEST_MAX_UPLOAD_BYTES = 4096

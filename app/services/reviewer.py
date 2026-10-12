@@ -1,6 +1,7 @@
 import hmac
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,7 +9,10 @@ from app.core.config import get_settings
 from app.core.exceptions import Conflict, NotFound, Unauthorized
 from app.core.security import create_access_token, generate_invite_token
 from app.domain.enums import CampaignMode, CampaignStatus, Role
-from app.models import CampaignMember, Reviewer
+from app.dto.reviewer import InviteInfo, Membership
+from app.models import Campaign, CampaignMember, Reviewer
+from app.repositories import assignment as assignment_repo
+from app.repositories import campaign as campaign_repo
 from app.repositories import reviewer as reviewer_repo
 from app.repositories import work as work_repo
 from app.services import campaign as campaign_service
@@ -36,6 +40,65 @@ async def get_reviewer(session: AsyncSession, reviewer_id: uuid.UUID) -> Reviewe
     return reviewer
 
 
+async def get_invite(session: AsyncSession, invite_token: str) -> InviteInfo:
+    member = await reviewer_repo.get_member_by_token(session, invite_token)
+    campaign = member and await campaign_repo.get_campaign(session, member.campaign_id)
+    if member is None or campaign is None:
+        raise NotFound("Приглашение не найдено")
+    return InviteInfo(member=member, campaign=campaign)
+
+
+async def accept_invite(
+    session: AsyncSession, invite_token: str, *, display_name: str | None = None
+) -> tuple[Reviewer, CampaignMember, str]:
+    """Вход по персональной инвайт-ссылке.
+
+    Первый вызов создаёт аккаунт проверяющего и привязывает его к участнику; повторные
+    возвращают новый токен того же аккаунта — ссылка работает как учётные данные.
+    """
+    member = await reviewer_repo.get_member_by_token(session, invite_token, for_update=True)
+    if member is None:
+        raise NotFound("Приглашение не найдено")
+
+    if member.reviewer_id is None:
+        reviewer = await reviewer_repo.add_reviewer(
+            session, display_name=display_name or member.display_name, role=member.role
+        )
+        member.reviewer_id = reviewer.id
+        member.display_name = reviewer.display_name
+        member.joined_at = datetime.now(UTC)
+    else:
+        reviewer = await get_reviewer(session, member.reviewer_id)
+    await session.commit()
+    return reviewer, member, create_access_token(reviewer.id)
+
+
+async def list_my_memberships(session: AsyncSession, reviewer: Reviewer) -> Sequence[Membership]:
+    rows = await reviewer_repo.list_memberships(session, reviewer.id)
+    done = await assignment_repo.count_done_by_member(session, [member.id for member, _ in rows])
+    return [
+        Membership(member=member, campaign=campaign, done_count=done.get(member.id, 0))
+        for member, campaign in rows
+    ]
+
+
+async def get_membership(
+    session: AsyncSession, reviewer: Reviewer, campaign_id: uuid.UUID, *, for_update: bool = False
+) -> tuple[CampaignMember, Campaign]:
+    """Участник кампании для текущего пользователя; не участник — NotFound.
+
+    for_update занимает строку участника: параллельные запросы одного проверяющего
+    (двойной клик) выполняются по очереди.
+    """
+    member = await reviewer_repo.get_member_of_campaign(
+        session, campaign_id=campaign_id, reviewer_id=reviewer.id, for_update=for_update
+    )
+    campaign = member and await campaign_repo.get_campaign(session, campaign_id)
+    if member is None or campaign is None:
+        raise NotFound("Кампания не найдена")
+    return member, campaign
+
+
 def member_role_for(mode: CampaignMode) -> Role:
     return Role.STUDENT if mode is CampaignMode.P2P else Role.EXPERT
 
@@ -44,7 +107,9 @@ async def add_member(
     session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID, *, display_name: str
 ) -> CampaignMember:
     """Добавить участника кампании и выпустить ему персональный инвайт."""
-    campaign = await campaign_service.get_owned_campaign(session, owner, campaign_id)
+    campaign = await campaign_service.get_owned_campaign(
+        session, owner, campaign_id, for_update=True
+    )
     if campaign.status is CampaignStatus.FINISHED:
         raise Conflict("Кампания завершена")
     if campaign.mode is CampaignMode.P2P and campaign.status is not CampaignStatus.DRAFT:
@@ -72,7 +137,11 @@ async def remove_member(session: AsyncSession, owner: Reviewer, member_id: uuid.
     member = await reviewer_repo.get_member(session, member_id)
     if member is None:
         raise NotFound("Участник не найден")
-    await campaign_service.get_owned_campaign(session, owner, member.campaign_id)
+    await campaign_service.get_owned_campaign(session, owner, member.campaign_id, for_update=True)
+    # Перечитываем под блокировкой: участник мог принять инвайт, пока шёл запрос.
+    member = await reviewer_repo.get_member(session, member_id, for_update=True)
+    if member is None:
+        raise NotFound("Участник не найден")
     if member.reviewer_id is not None:
         raise Conflict("Участник уже принял приглашение — удалить его нельзя")
     if await work_repo.is_author(session, member.id):

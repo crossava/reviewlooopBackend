@@ -12,6 +12,11 @@ async def get_work(session: AsyncSession, work_id: uuid.UUID) -> Work | None:
     return await session.get(Work, work_id)
 
 
+async def lock_work(session: AsyncSession, work_id: uuid.UUID) -> None:
+    """Занять строку работы до конца транзакции — тот же замок, что берёт выдача из очереди."""
+    await session.execute(select(Work.id).where(Work.id == work_id).with_for_update())
+
+
 async def list_works(session: AsyncSession, campaign_id: uuid.UUID) -> Sequence[Work]:
     query = select(Work).where(Work.campaign_id == campaign_id).order_by(Work.created_at, Work.id)
     return (await session.execute(query)).scalars().all()

@@ -8,8 +8,18 @@ from app.dto.campaign import CampaignData, CriterionData
 from app.models import Campaign, Criterion
 
 
-async def get_campaign(session: AsyncSession, campaign_id: uuid.UUID) -> Campaign | None:
-    return await session.get(Campaign, campaign_id)
+async def get_campaign(
+    session: AsyncSession, campaign_id: uuid.UUID, *, for_update: bool = False
+) -> Campaign | None:
+    """for_update — взять строку под блокировку до конца транзакции (и перечитать её из БД)."""
+    if not for_update:
+        return await session.get(Campaign, campaign_id)
+    return await session.get(Campaign, campaign_id, with_for_update=True, populate_existing=True)
+
+
+async def is_owner(session: AsyncSession, *, campaign_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
+    query = select(Campaign.id).where(Campaign.id == campaign_id, Campaign.owner_id == owner_id)
+    return (await session.execute(query)).first() is not None
 
 
 async def list_campaigns_by_owner(session: AsyncSession, owner_id: uuid.UUID) -> Sequence[Campaign]:
