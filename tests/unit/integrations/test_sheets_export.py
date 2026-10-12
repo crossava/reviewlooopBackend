@@ -187,3 +187,37 @@ def test_formula_like_text_is_written_as_plain_text() -> None:
     assert summary[1][:2] == ("'=cmd|' /C calc'!A0", "'-Аня")
     assert reviews[1][2] == "'+Иван"
     assert reviews[1][8:10] == ('\'=HYPERLINK("http://evil")', "'@SUM(1)")
+
+
+def test_control_characters_do_not_break_the_export() -> None:
+    work = _work(
+        "Отчёт\x01",
+        [_review("Иван\x0b", [5, 3], text="хорошо\x00, но\x1f есть вопросы", transcript="\x08")],
+        author_name="Аня\x0c",
+    )
+
+    summary, reviews = _sheets(_results([work]))
+
+    assert summary[1][:2] == ("Отчёт", "Аня")
+    assert reviews[1][2] == "Иван"
+    assert reviews[1][8] == "хорошо, но есть вопросы"
+    assert reviews[1][9] is None
+
+
+def test_very_long_text_is_cut_with_a_visible_mark() -> None:
+    work = _work("Отчёт", [_review("Иван", [5, 3], text="я" * 40_000)])
+
+    _, reviews = _sheets(_results([work]))
+
+    assert len(reviews[1][8]) <= 32_767
+    assert reviews[1][8].endswith("… (обрезано)")
+
+
+def test_criterion_titles_in_headers_are_escaped() -> None:
+    results = _results([])
+    results.campaign.criteria = [SimpleNamespace(id=uuid.uuid4(), title="=1+1", position=0)]
+
+    summary, reviews = _sheets(results)
+
+    assert summary[0][4] == "'=1+1 (среднее)"
+    assert reviews[0][5] == "'=1+1"

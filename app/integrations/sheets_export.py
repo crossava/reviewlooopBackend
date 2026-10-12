@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from datetime import UTC
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
@@ -14,14 +15,27 @@ from app.dto.results import CampaignResults
 
 _KIND_LABELS = {FeedbackKind.TEXT: "текст", FeedbackKind.VOICE: "голос"}
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_MAX_CELL_LENGTH = 32_767  # предел Excel; openpyxl молча обрезает длиннее
+_CUT_MARK = "… (обрезано)"
 
 Cell = str | int | float | None
 
 
 def _text(value: str | None) -> str | None:
-    """Пользовательский текст не должен исполняться как формула при открытии файла."""
-    if value and value.startswith(_FORMULA_PREFIXES):
-        return "'" + value
+    """Подготовить пользовательский текст для ячейки.
+
+    Убирает управляющие символы (openpyxl на них падает), режет слишком длинное с видимой
+    пометкой и не даёт тексту исполниться как формула при открытии файла.
+    """
+    if value is None:
+        return None
+    value = ILLEGAL_CHARACTERS_RE.sub("", value)
+    if not value:
+        return None
+    if value.startswith(_FORMULA_PREFIXES):
+        value = "'" + value
+    if len(value) > _MAX_CELL_LENGTH:
+        value = value[: _MAX_CELL_LENGTH - len(_CUT_MARK)] + _CUT_MARK
     return value
 
 
@@ -43,13 +57,14 @@ def _write(sheet: Worksheet, header: Sequence[str], rows: Sequence[Sequence[Cell
 
 def build_results_workbook(results: CampaignResults) -> bytes:
     criteria = list(results.campaign.criteria)
+    titles = {criterion.id: _text(criterion.title) or "" for criterion in criteria}
 
     summary_header = [
         "Работа",
         "Автор",
         "Ссылка / файл",
         "Отзывов",
-        *(f"{criterion.title} (среднее)" for criterion in criteria),
+        *(f"{titles[criterion.id]} (среднее)" for criterion in criteria),
         "Средний балл",
         "Разброс",
     ]
@@ -60,7 +75,7 @@ def build_results_workbook(results: CampaignResults) -> bytes:
         "Проверяющий",
         "Дата",
         "Тип",
-        *(criterion.title for criterion in criteria),
+        *(titles[criterion.id] for criterion in criteria),
         "Средний балл отзыва",
         "Комментарий",
         "Расшифровка",
