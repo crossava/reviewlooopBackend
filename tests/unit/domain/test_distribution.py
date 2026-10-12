@@ -1,3 +1,4 @@
+import random
 from collections import Counter
 
 import pytest
@@ -108,6 +109,23 @@ def test_result_is_deterministic() -> None:
     assert distribute_peer_reviews(works, reviewers, 3) == distribute_peer_reviews(
         works, reviewers, 3
     )
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_balance_survives_independent_shuffles_of_works_and_reviewers(seed: int) -> None:
+    """Сервис перемешивает работы и участников независимо — баланс от порядка не зависит."""
+    rng = random.Random(seed)
+    students = rng.randint(3, 15)
+    n = rng.randint(1, students - 1)
+    works, reviewers = _one_work_each(students)
+    rng.shuffle(works)
+    rng.shuffle(reviewers)
+
+    result = distribute_peer_reviews(works, reviewers, n)
+
+    assert all(len(set(assigned)) == n for assigned in result.values())
+    assert set(_review_counts(result).values()) == {n}
+    assert len(_review_counts(result)) == students
 
 
 @pytest.mark.parametrize("students", range(2, 13))
