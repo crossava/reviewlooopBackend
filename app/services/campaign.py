@@ -1,3 +1,4 @@
+import random
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -5,11 +6,14 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import Conflict, NotFound, Unprocessable
+from app.domain.distribution import NotEnoughWorks, distribute_peer_reviews
 from app.domain.enums import CampaignMode, CampaignStatus
 from app.dto.campaign import CampaignData, CampaignPatch, CriterionData
 from app.integrations.file_storage import LocalFileStorage
 from app.models import Campaign, Reviewer
+from app.repositories import assignment as assignment_repo
 from app.repositories import campaign as campaign_repo
+from app.repositories import reviewer as reviewer_repo
 from app.repositories import work as work_repo
 
 # Настройки, от которых зависят уже собранные оценки и выдачи: после старта не меняются.
@@ -88,6 +92,35 @@ async def replace_criteria(
     return campaign
 
 
+async def _distribute_peer_reviews(session: AsyncSession, campaign: Campaign) -> None:
+    """p2p: при старте каждому участнику назначаются N чужих работ (выдачи `pending`)."""
+    members = await reviewer_repo.list_members(session, campaign.id)
+    works = await work_repo.list_work_authors(session, campaign.id)
+    member_ids = [member.id for member in members]
+
+    # Кто кого проверяет, не должно выводиться из порядка загрузки работ.
+    rng = random.Random()
+    rng.shuffle(works)
+    rng.shuffle(member_ids)
+
+    try:
+        plan = distribute_peer_reviews(works, member_ids, campaign.n_reviews_per_work)
+    except NotEnoughWorks as exc:
+        name = next(member.display_name for member in members if member.id == exc.reviewer)
+        raise Conflict(
+            f"Участнику «{name}» доступно только {exc.available} чужих работ, "
+            f"а нужно {exc.required}. Добавьте работы или уменьшите число проверок."
+        ) from exc
+
+    await assignment_repo.add_assignments(
+        session,
+        campaign_id=campaign.id,
+        pairs=(
+            (work_id, member_id) for member_id, work_ids in plan.items() for work_id in work_ids
+        ),
+    )
+
+
 async def start_campaign(
     session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID
 ) -> Campaign:
@@ -107,6 +140,7 @@ async def start_campaign(
                 f"Чтобы каждый проверил {campaign.n_reviews_per_work} чужих работ, "
                 f"нужно минимум {campaign.n_reviews_per_work + 1} работ"
             )
+        await _distribute_peer_reviews(session, campaign)
 
     campaign.status = CampaignStatus.ACTIVE
     campaign.started_at = datetime.now(UTC)

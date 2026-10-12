@@ -22,6 +22,18 @@ async def list_works(session: AsyncSession, campaign_id: uuid.UUID) -> Sequence[
     return (await session.execute(query)).scalars().all()
 
 
+async def list_work_authors(
+    session: AsyncSession, campaign_id: uuid.UUID
+) -> list[tuple[uuid.UUID, uuid.UUID | None]]:
+    """Пары (работа, автор-участник) в порядке добавления."""
+    query = (
+        select(Work.id, Work.author_member_id)
+        .where(Work.campaign_id == campaign_id)
+        .order_by(Work.created_at, Work.id)
+    )
+    return [(work_id, author_id) for work_id, author_id in (await session.execute(query)).all()]
+
+
 async def count_works(session: AsyncSession, campaign_id: uuid.UUID) -> int:
     query = select(func.count()).select_from(Work).where(Work.campaign_id == campaign_id)
     return (await session.execute(query)).scalar_one()
