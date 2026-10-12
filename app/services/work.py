@@ -45,7 +45,9 @@ async def _author_member_id(
 async def add_url_work(
     session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID, data: UrlWorkData
 ) -> Work:
-    campaign = await campaign_service.get_owned_campaign(session, owner, campaign_id)
+    campaign = await campaign_service.get_owned_campaign(
+        session, owner, campaign_id, for_update=True
+    )
     _ensure_accepts_works(campaign, data.author_name)
     work = await work_repo.add_work(
         session,
@@ -67,7 +69,9 @@ async def add_file_work(
     data: FileWorkData,
     storage: LocalFileStorage,
 ) -> Work:
-    campaign = await campaign_service.get_owned_campaign(session, owner, campaign_id)
+    campaign = await campaign_service.get_owned_campaign(
+        session, owner, campaign_id, for_update=True
+    )
     _ensure_accepts_works(campaign, data.author_name)
 
     stored = await storage.save(data.chunks, subdir="works", original_name=data.original_name)
@@ -97,13 +101,15 @@ async def list_works(
 
 
 async def _get_owned_work(
-    session: AsyncSession, owner: Reviewer, work_id: uuid.UUID
+    session: AsyncSession, owner: Reviewer, work_id: uuid.UUID, *, for_update: bool = False
 ) -> tuple[Work, Campaign]:
     work = await work_repo.get_work(session, work_id)
     if work is None:
         raise NotFound("Работа не найдена")
     try:
-        campaign = await campaign_service.get_owned_campaign(session, owner, work.campaign_id)
+        campaign = await campaign_service.get_owned_campaign(
+            session, owner, work.campaign_id, for_update=for_update
+        )
     except NotFound:
         raise NotFound("Работа не найдена") from None
     return work, campaign
@@ -112,7 +118,7 @@ async def _get_owned_work(
 async def delete_work(
     session: AsyncSession, owner: Reviewer, work_id: uuid.UUID, storage: LocalFileStorage
 ) -> None:
-    work, campaign = await _get_owned_work(session, owner, work_id)
+    work, campaign = await _get_owned_work(session, owner, work_id, for_update=True)
     if campaign.status is not CampaignStatus.DRAFT:
         raise Conflict("Удалять работы можно только до старта кампании")
 

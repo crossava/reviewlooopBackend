@@ -51,3 +51,9 @@ async def start_campaign(client: AsyncClient, headers: Headers, campaign_id: str
     response = await client.post(f"/api/campaigns/{campaign_id}/start", headers=headers)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+async def accept_invite(client: AsyncClient, invite_token: str) -> Headers:
+    response = await client.post(f"/api/invites/{invite_token}/accept", json={})
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}

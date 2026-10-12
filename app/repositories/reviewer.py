@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import Role
-from app.models import CampaignMember, Reviewer
+from app.models import Campaign, CampaignMember, Reviewer
 
 
 async def get_reviewer(session: AsyncSession, reviewer_id: uuid.UUID) -> Reviewer | None:
@@ -31,6 +31,36 @@ async def add_reviewer(session: AsyncSession, *, display_name: str, role: Role) 
 
 async def get_member(session: AsyncSession, member_id: uuid.UUID) -> CampaignMember | None:
     return await session.get(CampaignMember, member_id)
+
+
+async def get_member_by_token(
+    session: AsyncSession, invite_token: str, *, for_update: bool = False
+) -> CampaignMember | None:
+    query = select(CampaignMember).where(CampaignMember.invite_token == invite_token)
+    if for_update:
+        query = query.with_for_update()
+    return (await session.execute(query)).scalar_one_or_none()
+
+
+async def get_member_of_campaign(
+    session: AsyncSession, *, campaign_id: uuid.UUID, reviewer_id: uuid.UUID
+) -> CampaignMember | None:
+    query = select(CampaignMember).where(
+        CampaignMember.campaign_id == campaign_id, CampaignMember.reviewer_id == reviewer_id
+    )
+    return (await session.execute(query)).scalar_one_or_none()
+
+
+async def list_memberships(
+    session: AsyncSession, reviewer_id: uuid.UUID
+) -> Sequence[tuple[CampaignMember, Campaign]]:
+    query = (
+        select(CampaignMember, Campaign)
+        .join(Campaign, Campaign.id == CampaignMember.campaign_id)
+        .where(CampaignMember.reviewer_id == reviewer_id)
+        .order_by(Campaign.created_at.desc(), Campaign.id)
+    )
+    return [(member, campaign) for member, campaign in (await session.execute(query)).all()]
 
 
 async def list_members(session: AsyncSession, campaign_id: uuid.UUID) -> Sequence[CampaignMember]:

@@ -19,10 +19,14 @@ _FROZEN_AFTER_START = frozenset(
 
 
 async def get_owned_campaign(
-    session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID
+    session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID, *, for_update: bool = False
 ) -> Campaign:
-    """Кампания организатора. Чужая и несуществующая неотличимы — обе NotFound."""
-    campaign = await campaign_repo.get_campaign(session, campaign_id)
+    """Кампания организатора. Чужая и несуществующая неотличимы — обе NotFound.
+
+    Изменяющие операции передают for_update=True: проверка статуса и запись идут под блокировкой
+    строки, поэтому, например, «старт» и «замена критериев» не могут пройти одновременно.
+    """
+    campaign = await campaign_repo.get_campaign(session, campaign_id, for_update=for_update)
     if campaign is None or campaign.owner_id != owner.id:
         raise NotFound("Кампания не найдена")
     return campaign
@@ -41,7 +45,7 @@ async def list_campaigns(session: AsyncSession, owner: Reviewer) -> Sequence[Cam
 async def update_campaign(
     session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID, changes: CampaignPatch
 ) -> Campaign:
-    campaign = await get_owned_campaign(session, owner, campaign_id)
+    campaign = await get_owned_campaign(session, owner, campaign_id, for_update=True)
     if campaign.status is not CampaignStatus.DRAFT and _FROZEN_AFTER_START & changes.keys():
         raise Conflict("После старта кампании можно менять только название и описание")
 
@@ -60,7 +64,7 @@ async def update_campaign(
 async def delete_campaign(
     session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID, storage: LocalFileStorage
 ) -> None:
-    campaign = await get_owned_campaign(session, owner, campaign_id)
+    campaign = await get_owned_campaign(session, owner, campaign_id, for_update=True)
     if campaign.status is not CampaignStatus.DRAFT:
         raise Conflict("Удалить можно только черновик кампании")
     file_paths = await work_repo.list_file_paths(session, campaign.id)
@@ -76,7 +80,7 @@ async def replace_criteria(
     campaign_id: uuid.UUID,
     criteria: Sequence[CriterionData],
 ) -> Campaign:
-    campaign = await get_owned_campaign(session, owner, campaign_id)
+    campaign = await get_owned_campaign(session, owner, campaign_id, for_update=True)
     if campaign.status is not CampaignStatus.DRAFT:
         raise Conflict("Критерии нельзя менять после старта кампании")
     await campaign_repo.replace_criteria(session, campaign, criteria)
@@ -87,7 +91,7 @@ async def replace_criteria(
 async def start_campaign(
     session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID
 ) -> Campaign:
-    campaign = await get_owned_campaign(session, owner, campaign_id)
+    campaign = await get_owned_campaign(session, owner, campaign_id, for_update=True)
     if campaign.status is not CampaignStatus.DRAFT:
         raise Conflict("Кампания уже запущена")
     if not campaign.criteria:
@@ -113,7 +117,7 @@ async def start_campaign(
 async def finish_campaign(
     session: AsyncSession, owner: Reviewer, campaign_id: uuid.UUID
 ) -> Campaign:
-    campaign = await get_owned_campaign(session, owner, campaign_id)
+    campaign = await get_owned_campaign(session, owner, campaign_id, for_update=True)
     if campaign.status is not CampaignStatus.ACTIVE:
         raise Conflict("Завершить можно только запущенную кампанию")
     campaign.status = CampaignStatus.FINISHED
