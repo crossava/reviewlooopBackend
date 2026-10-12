@@ -83,11 +83,15 @@ async def list_my_memberships(session: AsyncSession, reviewer: Reviewer) -> Sequ
 
 
 async def get_membership(
-    session: AsyncSession, reviewer: Reviewer, campaign_id: uuid.UUID
+    session: AsyncSession, reviewer: Reviewer, campaign_id: uuid.UUID, *, for_update: bool = False
 ) -> tuple[CampaignMember, Campaign]:
-    """Участник кампании для текущего пользователя; не участник — NotFound."""
+    """Участник кампании для текущего пользователя; не участник — NotFound.
+
+    for_update занимает строку участника: параллельные запросы одного проверяющего
+    (двойной клик) выполняются по очереди.
+    """
     member = await reviewer_repo.get_member_of_campaign(
-        session, campaign_id=campaign_id, reviewer_id=reviewer.id
+        session, campaign_id=campaign_id, reviewer_id=reviewer.id, for_update=for_update
     )
     campaign = member and await campaign_repo.get_campaign(session, campaign_id)
     if member is None or campaign is None:
@@ -133,7 +137,11 @@ async def remove_member(session: AsyncSession, owner: Reviewer, member_id: uuid.
     member = await reviewer_repo.get_member(session, member_id)
     if member is None:
         raise NotFound("Участник не найден")
-    await campaign_service.get_owned_campaign(session, owner, member.campaign_id)
+    await campaign_service.get_owned_campaign(session, owner, member.campaign_id, for_update=True)
+    # Перечитываем под блокировкой: участник мог принять инвайт, пока шёл запрос.
+    member = await reviewer_repo.get_member(session, member_id, for_update=True)
+    if member is None:
+        raise NotFound("Участник не найден")
     if member.reviewer_id is not None:
         raise Conflict("Участник уже принял приглашение — удалить его нельзя")
     if await work_repo.is_author(session, member.id):

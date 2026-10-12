@@ -36,8 +36,13 @@ async def _claimed(
 async def claim_next(
     session: AsyncSession, reviewer: Reviewer, campaign_id: uuid.UUID
 ) -> ClaimedAssignment:
-    """Взять следующую непроверенную работу. Пока lock жив, возвращает уже взятую."""
-    member, campaign = await reviewer_service.get_membership(session, reviewer, campaign_id)
+    """Взять следующую непроверенную работу. Пока lock жив, возвращает уже взятую.
+
+    Порядок блокировок: участник → работа → выдача (тот же порядок у фидбека: работа → выдача).
+    """
+    member, campaign = await reviewer_service.get_membership(
+        session, reviewer, campaign_id, for_update=True
+    )
     if campaign.status is not CampaignStatus.ACTIVE:
         raise Conflict("Кампания не запущена или уже завершена")
 
@@ -76,11 +81,18 @@ async def claim_next(
 async def get_own_assignment(
     session: AsyncSession, reviewer: Reviewer, assignment_id: uuid.UUID, *, for_update: bool = False
 ) -> Assignment:
-    """Выдача текущего пользователя; чужая и несуществующая — NotFound."""
-    assignment = await assignment_repo.get_assignment(session, assignment_id, for_update=for_update)
+    """Выдача текущего пользователя; чужая и несуществующая — NotFound.
+
+    Принадлежность проверяется до блокировки: чужую выдачу посторонний занять не может.
+    """
+    assignment = await assignment_repo.get_assignment(session, assignment_id)
     member = assignment and await reviewer_repo.get_member(session, assignment.member_id)
     if assignment is None or member is None or member.reviewer_id != reviewer.id:
         raise NotFound("Выдача не найдена")
+    if for_update:
+        assignment = await assignment_repo.get_assignment(session, assignment_id, for_update=True)
+        if assignment is None:
+            raise NotFound("Выдача не найдена")
     return assignment
 
 

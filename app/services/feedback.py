@@ -19,6 +19,7 @@ from app.repositories import assignment as assignment_repo
 from app.repositories import campaign as campaign_repo
 from app.repositories import feedback as feedback_repo
 from app.repositories import reviewer as reviewer_repo
+from app.repositories import work as work_repo
 from app.services import queue as queue_service
 
 _FALLBACK_AUDIO_MIME = "application/octet-stream"
@@ -51,6 +52,10 @@ async def submit_feedback(
     data: FeedbackData,
     storage: LocalFileStorage,
 ) -> Feedback:
+    assignment = await queue_service.get_own_assignment(session, reviewer, assignment_id)
+    # Замок на работе — тот же, что у выдачи из очереди: пока идёт приём фидбека, работу нельзя
+    # перевыдать другому, а «время истекло» решается уже после того, как перевыдача завершилась.
+    await work_repo.lock_work(session, assignment.work_id)
     assignment = await queue_service.get_own_assignment(
         session, reviewer, assignment_id, for_update=True
     )

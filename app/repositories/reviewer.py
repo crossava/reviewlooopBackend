@@ -29,8 +29,14 @@ async def add_reviewer(session: AsyncSession, *, display_name: str, role: Role) 
     return reviewer
 
 
-async def get_member(session: AsyncSession, member_id: uuid.UUID) -> CampaignMember | None:
-    return await session.get(CampaignMember, member_id)
+async def get_member(
+    session: AsyncSession, member_id: uuid.UUID, *, for_update: bool = False
+) -> CampaignMember | None:
+    if not for_update:
+        return await session.get(CampaignMember, member_id)
+    return await session.get(
+        CampaignMember, member_id, with_for_update=True, populate_existing=True
+    )
 
 
 async def get_member_by_token(
@@ -43,11 +49,17 @@ async def get_member_by_token(
 
 
 async def get_member_of_campaign(
-    session: AsyncSession, *, campaign_id: uuid.UUID, reviewer_id: uuid.UUID
+    session: AsyncSession,
+    *,
+    campaign_id: uuid.UUID,
+    reviewer_id: uuid.UUID,
+    for_update: bool = False,
 ) -> CampaignMember | None:
     query = select(CampaignMember).where(
         CampaignMember.campaign_id == campaign_id, CampaignMember.reviewer_id == reviewer_id
     )
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
     return (await session.execute(query)).scalar_one_or_none()
 
 
