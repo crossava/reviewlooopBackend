@@ -6,9 +6,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    database_url: str = "postgresql+asyncpg://reviewloop:reviewloop@localhost:5432/reviewloop"
+    database_url: str = "postgresql+asyncpg://reviewloop:reviewloop@localhost:5433/reviewloop"
     test_database_url: str = (
-        "postgresql+asyncpg://reviewloop:reviewloop@localhost:5432/reviewloop_test"
+        "postgresql+asyncpg://reviewloop:reviewloop@localhost:5433/reviewloop_test"
     )
     debug: bool = False
 

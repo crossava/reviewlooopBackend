@@ -5,3 +5,4 @@ from pydantic import BaseModel
 
 class HealthRead(BaseModel):
     status: Literal["ok"] = "ok"
+    database: Literal["ok", "unavailable"]
