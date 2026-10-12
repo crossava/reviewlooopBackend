@@ -1,6 +1,42 @@
 from httpx import AsyncClient
 
-from tests.integration.api.helpers import Headers, add_member, add_url_work, create_campaign
+from tests.integration.api.helpers import (
+    Headers,
+    add_member,
+    add_url_work,
+    create_campaign,
+    put_criteria,
+    start_campaign,
+)
+
+
+async def test_members_join_expert_campaign_after_start_but_not_p2p(
+    client: AsyncClient, organizer_headers: Headers
+) -> None:
+    expert = await create_campaign(client, organizer_headers)
+    await put_criteria(client, organizer_headers, expert["id"], ["Полнота"])
+    await add_url_work(client, organizer_headers, expert["id"])
+    await start_campaign(client, organizer_headers, expert["id"])
+
+    p2p = await create_campaign(client, organizer_headers, mode="p2p")
+    await put_criteria(client, organizer_headers, p2p["id"], ["Полнота"])
+    await add_url_work(client, organizer_headers, p2p["id"], author_name="Аня")
+    await add_url_work(client, organizer_headers, p2p["id"], author_name="Боря")
+    await start_campaign(client, organizer_headers, p2p["id"])
+
+    late_expert = await client.post(
+        f"/api/campaigns/{expert['id']}/members",
+        json={"display_name": "Поздний эксперт"},
+        headers=organizer_headers,
+    )
+    late_student = await client.post(
+        f"/api/campaigns/{p2p['id']}/members",
+        json={"display_name": "Поздний студент"},
+        headers=organizer_headers,
+    )
+
+    assert late_expert.status_code == 201
+    assert late_student.status_code == 409
 
 
 async def test_add_member_to_expert_campaign_issues_invite(

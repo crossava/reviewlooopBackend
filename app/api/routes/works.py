@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import PurePath
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, UploadFile, status
@@ -15,6 +16,16 @@ from app.services import work as work_service
 router = APIRouter(tags=["works"])
 
 _CHUNK_SIZE = 64 * 1024
+_MAX_FILE_NAME = 300
+
+
+def _fit_file_name(name: str) -> str:
+    """Уложить имя файла в лимит колонки, сохранив расширение."""
+    name = PurePath(name.replace("\\", "/")).name or "file"
+    if len(name) <= _MAX_FILE_NAME:
+        return name
+    suffix = PurePath(name).suffix[:20]
+    return name[: _MAX_FILE_NAME - len(suffix)] + suffix
 
 
 async def _read_chunks(upload: UploadFile) -> AsyncIterator[bytes]:
@@ -47,7 +58,7 @@ async def upload_file_work(
         raise Unprocessable("Проверьте название работы и имя автора") from exc
     data = FileWorkData(
         title=fields.title,
-        original_name=file.filename or "file",
+        original_name=_fit_file_name(file.filename or "file"),
         chunks=_read_chunks(file),
         author_name=fields.author_name,
     )

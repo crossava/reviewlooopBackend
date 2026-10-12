@@ -53,6 +53,13 @@ def test_token_without_uuid_subject_is_rejected() -> None:
         decode_access_token(odd)
 
 
+def test_token_without_expiry_is_rejected() -> None:
+    eternal = jwt.encode({"sub": str(uuid.uuid4())}, get_settings().secret_key, algorithm="HS256")
+
+    with pytest.raises(Unauthorized):
+        decode_access_token(eternal)
+
+
 def test_invite_tokens_are_long_and_unique() -> None:
     tokens = {generate_invite_token() for _ in range(50)}
 

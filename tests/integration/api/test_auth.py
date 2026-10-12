@@ -1,6 +1,10 @@
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.security import create_access_token
+from app.domain.enums import Role
+from app.models import Reviewer
 
 
 async def _login(client: AsyncClient, name: str = "Мария Ивановна", secret: str | None = None):
@@ -51,6 +55,24 @@ async def test_me_without_token_is_401(client: AsyncClient) -> None:
     response = await client.get("/api/auth/me")
 
     assert response.status_code == 401
+
+
+async def test_non_organizer_cannot_use_organizer_endpoints(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    expert = Reviewer(display_name="Эксперт", role=Role.EXPERT)
+    db_session.add(expert)
+    await db_session.commit()
+    headers = {"Authorization": f"Bearer {create_access_token(expert.id)}"}
+
+    listed = await client.get("/api/campaigns", headers=headers)
+    created = await client.post(
+        "/api/campaigns", json={"title": "Х", "mode": "expert"}, headers=headers
+    )
+    me = await client.get("/api/auth/me", headers=headers)
+
+    assert (listed.status_code, created.status_code) == (403, 403)
+    assert me.status_code == 200
 
 
 async def test_me_with_garbage_token_is_401(client: AsyncClient) -> None:

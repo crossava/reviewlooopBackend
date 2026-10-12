@@ -82,6 +82,19 @@ async def test_upload_and_download_file(
     assert "attachment" in downloaded.headers["content-disposition"]
 
 
+async def test_very_long_file_name_is_shortened_keeping_extension(
+    client: AsyncClient, organizer_headers: Headers
+) -> None:
+    campaign = await create_campaign(client, organizer_headers)
+
+    uploaded = await _upload(client, organizer_headers, campaign["id"], filename="а" * 400 + ".pdf")
+
+    assert uploaded.status_code == 201, uploaded.text
+    file_name = uploaded.json()["file_name"]
+    assert len(file_name) <= 300
+    assert file_name.endswith(".pdf")
+
+
 async def test_download_requires_owner(
     client: AsyncClient, organizer_headers: Headers, other_organizer_headers: Headers
 ) -> None:

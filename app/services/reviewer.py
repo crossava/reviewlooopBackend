@@ -47,6 +47,9 @@ async def add_member(
     campaign = await campaign_service.get_owned_campaign(session, owner, campaign_id)
     if campaign.status is CampaignStatus.FINISHED:
         raise Conflict("Кампания завершена")
+    if campaign.mode is CampaignMode.P2P and campaign.status is not CampaignStatus.DRAFT:
+        # Работы в p2p распределяются один раз при старте — опоздавшему ничего бы не досталось.
+        raise Conflict("В режиме peer-to-peer участники добавляются только до старта")
     member = await reviewer_repo.add_member(
         session,
         campaign_id=campaign.id,

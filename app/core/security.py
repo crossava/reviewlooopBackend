@@ -19,7 +19,12 @@ def create_access_token(reviewer_id: uuid.UUID) -> str:
 
 def decode_access_token(token: str) -> uuid.UUID:
     try:
-        payload = jwt.decode(token, get_settings().secret_key, algorithms=[_ALGORITHM])
+        payload = jwt.decode(
+            token,
+            get_settings().secret_key,
+            algorithms=[_ALGORITHM],
+            options={"require": ["exp", "sub"]},
+        )
         return uuid.UUID(payload["sub"])
     except (jwt.PyJWTError, KeyError, ValueError) as exc:
         raise Unauthorized("Недействительный или просроченный токен") from exc
