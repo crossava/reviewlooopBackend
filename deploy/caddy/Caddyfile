@@ -1,0 +1,23 @@
+{
+	admin off
+	# Порт 80 занят другим сервисом, перенаправление с HTTP не поднимаем.
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$DOMAIN}:8443 {
+	tls {
+		dns duckdns {$DUCKDNS_TOKEN}
+		resolvers 1.1.1.1 8.8.8.8
+	}
+
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		reverse_proxy frontend:80
+	}
+}

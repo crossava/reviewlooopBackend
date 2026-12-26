@@ -1,0 +1,89 @@
+# Запуск на сервере, где порты 80 и 443 заняты другим сервисом.
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Наружу открыт только HTTPS-порт Caddy. БД и API доступны лишь внутри сети Docker.
+# Значения берутся из файла .env рядом (образец — .env.prod.example).
+# Сервис frontend собирается из соседнего каталога ../frontend.
+name: reviewloop-prod
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  db:
+    <<: *common
+    image: postgres:16-alpine
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: reviewloop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в .env}
+      POSTGRES_DB: reviewloop
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reviewloop -d reviewloop"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    <<: *common
+    build: .
+    mem_limit: 512m
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://reviewloop:${POSTGRES_PASSWORD}@db:5432/reviewloop
+      ENVIRONMENT: production
+      SECRET_KEY: ${SECRET_KEY:?задайте SECRET_KEY в .env}
+      ORGANIZER_SECRET: ${ORGANIZER_SECRET:?задайте ORGANIZER_SECRET в .env}
+      # Фронт и API на одном адресе, поэтому чужие источники не нужны.
+      CORS_ORIGINS: "[]"
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - uploads:/data/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  frontend:
+    <<: *common
+    build:
+      context: ../frontend
+      args:
+        # Пустой адрес: браузер обращается к API на том же домене и порту.
+        VITE_API_URL: ""
+    mem_limit: 128m
+
+  caddy:
+    <<: *common
+    build: ./deploy/caddy
+    mem_limit: 256m
+    depends_on:
+      api:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+    environment:
+      DOMAIN: ${DOMAIN:?задайте DOMAIN в .env}
+      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:?задайте DUCKDNS_TOKEN в .env}
+    ports:
+      - "${HTTPS_PORT:-8443}:8443"
+    volumes:
+      # Здесь лежит сертификат: не удаляйте том, у Let's Encrypt есть лимит на выпуск.
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  uploads:
+  caddy_data:
+  caddy_config:

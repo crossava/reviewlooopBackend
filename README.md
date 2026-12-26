@@ -27,6 +27,40 @@ docker compose up -d --build
 
 Остановить: `docker compose down` (данные остаются в томах `pgdata` и `uploads`).
 
+## Запуск на сервере
+
+`docker-compose.prod.yml` рассчитан на сервер, где порты 80 и 443 уже заняты: сайт работает по
+HTTPS на порту 8443, сертификат выпускается через DuckDNS. БД и API наружу не открыты.
+
+1. На https://www.duckdns.org создайте поддомен и укажите для него IP сервера.
+2. Рядом с каталогом бэкенда положите фронт в каталог `frontend`.
+3. Создайте `.env` и заполните все значения:
+
+   ```bash
+   cp .env.prod.example .env
+   chmod 600 .env
+   nano .env
+   ```
+
+4. Запустите:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml up -d --build
+   docker compose -f docker-compose.prod.yml logs -f caddy   # выпуск сертификата
+   ```
+
+Обновление: `git pull` в обоих каталогах и та же команда `up -d --build`.
+
+Резервная копия (база и загруженные файлы):
+
+```bash
+docker compose -f docker-compose.prod.yml exec -T db pg_dump -U reviewloop reviewloop > backup.sql
+docker compose -f docker-compose.prod.yml cp api:/data/uploads ./backup-uploads
+```
+
+`docker compose -f docker-compose.prod.yml down` сохраняет данные, а с ключом `-v` **удаляет**
+базу, файлы и сертификат.
+
 ## Сценарий демонстрации (полный цикл)
 
 **Режим 1 — экспертная проверка**
